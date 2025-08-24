@@ -1,0 +1,87 @@
+# Instalar librerías si no lo has hecho antes:
+# pip install torch transformers gradio
+
+from transformers import AutoModelForCausalLM, AutoTokenizer
+import torch
+import gradio as gr
+
+# ==============
+# 1) Cargar modelo base en español
+# ==============
+model_name = "dccuchile/gpt2-spanish"
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+model = AutoModelForCausalLM.from_pretrained(model_name)
+
+# ==============
+# 2) Memoria corta y estado emocional
+# ==============
+memoria = []
+afecto = {"valencia": 0, "arousal": 0}  # estado emocional interno
+
+def ajustar_emocion(texto_usuario):
+    """Ajusta emociones según palabras positivas/negativas simples."""
+    positivos = ["gracias", "feliz", "bien", "genial", "excelente", "amigo"]
+    negativos = ["triste", "mal", "enojado", "odio", "horrible"]
+
+    if any(p in texto_usuario.lower() for p in positivos):
+        afecto["valencia"] += 1
+    if any(n in texto_usuario.lower() for n in negativos):
+        afecto["valencia"] -= 1
+
+    # Mantener rango limitado
+    afecto["valencia"] = max(-3, min(3, afecto["valencia"]))
+    afecto["arousal"] = min(3, afecto["arousal"] + 1)  # sube con cada interacción
+
+
+def modelo_generar(prompt, max_len=100):
+    """Genera texto con el modelo GPT-2 en español"""
+    inputs = tokenizer.encode(prompt, return_tensors="pt")
+    outputs = model.generate(
+        inputs,
+        max_length=len(inputs[0]) + max_len,
+        temperature=0.7,
+        top_p=0.9,
+        pad_token_id=tokenizer.eos_token_id
+    )
+    return tokenizer.decode(outputs[0], skip_special_tokens=True)
+
+
+# ==============
+# 3) Función principal del bot
+# ==============
+def responder(usuario):
+    # Actualizar emociones
+    ajustar_emocion(usuario)
+
+    # Guardar mensaje en memoria
+    memoria.append(f"Usuario: {usuario}")
+    memoria_corta = memoria[-5:]  # últimas 5 interacciones
+
+    # Construir prompt con memoria
+    prompt = "\n".join(memoria_corta) + "\nIA:"
+
+    # Generar respuesta
+    respuesta = modelo_generar(prompt)
+
+    # Recortar solo lo nuevo tras "IA:"
+    if "IA:" in respuesta:
+        respuesta = respuesta.split("IA:")[-1].strip()
+
+    # Ajustar tono según emociones
+    if afecto["valencia"] > 1:
+        respuesta += " 😀"
+    elif afecto["valencia"] < -1:
+        respuesta += " 😔"
+    if afecto["arousal"] > 2:
+        respuesta = respuesta[:80]  # respuestas más cortas
+
+    # Guardar en memoria
+    memoria.append(f"IA: {respuesta}")
+    return respuesta
+
+
+# ==============
+# 4) Interfaz con Gradio
+# ==============
+interfaz = gr.ChatInterface(fn=responder, title="🤖 IA con emociones (demo)")
+interfaz.launch()
